@@ -106,6 +106,31 @@ class DatabaseTransactionsTest extends DatabaseTestCase
         $this->assertFalse($thirdObject->ran);
     }
 
+    public function testTransactionStartedDuringPartialRollbackIsRolledBackWithItsParent(): void
+    {
+        $committed = new TestObjectForTransactions;
+        $rolledBack = new TestObjectForTransactions;
+
+        DB::beginTransaction();
+        DB::beginTransaction();
+        DB::beginTransaction();
+        DB::beginTransaction();
+
+        DB::afterRollBack(function () use ($committed, $rolledBack): void {
+            DB::transaction(function () use ($committed, $rolledBack): void {
+                DB::afterCommit(fn () => $committed->handle());
+                DB::afterRollBack(fn () => $rolledBack->handle());
+            });
+        });
+
+        DB::rollBack(2);
+        DB::rollBack();
+        DB::commit();
+
+        $this->assertSame(0, $committed->runs);
+        $this->assertSame(1, $rolledBack->runs);
+    }
+
     public function testAfterRollbackCallbacksAreExecuted(): void
     {
         $afterCommitRan = false;

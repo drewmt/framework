@@ -132,22 +132,24 @@ class DatabaseTransactionsManager
         if ($newTransactionLevel === 0) {
             $this->removeAllTransactionsForConnection($connection);
         } else {
-            $this->pendingTransactions = $this->pendingTransactions->reject(
+            [$rolledBack, $pending] = $this->pendingTransactions->partition(
                 fn ($transaction): bool => $transaction->connection == $connection &&
                                      $transaction->level > $newTransactionLevel
-            )->values();
+            );
 
-            if ($this->currentTransaction) {
-                do {
-                    $this->removeCommittedTransactionsThatAreChildrenOf($this->currentTransaction[$connection]);
+            $this->pendingTransactions = $pending->values();
 
-                    $this->currentTransaction[$connection]->executeCallbacksForRollback();
+            if ($rolledBack->isEmpty()) {
+                return;
+            }
 
-                    $this->currentTransaction[$connection] = $this->currentTransaction[$connection]->parent;
-                } while (
-                    isset($this->currentTransaction[$connection]) &&
-                    $this->currentTransaction[$connection]->level > $newTransactionLevel
-                );
+            // Transactions started by rollback callbacks belong to the surviving parent.
+            $this->currentTransaction[$connection] = $rolledBack->first()->parent;
+
+            foreach ($rolledBack->reverse() as $transaction) {
+                $this->removeCommittedTransactionsThatAreChildrenOf($transaction);
+
+                $transaction->executeCallbacksForRollback();
             }
         }
     }
